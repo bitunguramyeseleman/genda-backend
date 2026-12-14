@@ -1,3 +1,4 @@
+
 import 'dotenv/config'
 
 import express from 'express'
@@ -10,6 +11,8 @@ import stationsRouter from './routes/stations.routes.js'
 import tripsRouter from './routes/trips.routes.js'
 import authRouter from './routes/auth.routes.js'
 import adminRouter from './routes/admin.routes.js'
+import agencyRouter from './routes/agency.routes.js'
+import agencyBusesRouter from './routes/agency-buses.routes.js'
 
 const app = express()
 
@@ -91,6 +94,12 @@ app.use('/api/trips', tripsRouter)
 // Protected Super Admin API
 app.use('/api/admin', adminRouter)
 
+// Agency Dashboard API
+app.use('/api/agency', agencyRouter)
+
+// Agency Buses and Seats API
+app.use('/api/agency/buses', agencyBusesRouter)
+
 // ========================================
 // 404 HANDLER
 // ========================================
@@ -136,6 +145,8 @@ async function startServer() {
       console.log('Database: connected')
       console.log('Authentication: enabled')
       console.log('Admin API: registered')
+      console.log('Agency API: registered')
+      console.log('Agency Buses API: registered')
       console.log('--------------------------------')
     })
 
