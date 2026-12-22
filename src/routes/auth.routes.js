@@ -318,6 +318,216 @@ function clearSessionCookie(res) {
 }
 
 // ==========================================
+// POST /api/auth/register
+// ==========================================
+
+router.post('/register', async (req, res, next) => {
+  let connection
+  let transactionStarted = false
+
+  try {
+    if (!requireTrustedOrigin(req, res)) {
+      return
+    }
+
+    const fullName =
+      typeof req.body?.fullName === 'string'
+        ? req.body.fullName.trim()
+        : ''
+
+    const phone =
+      typeof req.body?.phone === 'string'
+        ? req.body.phone.trim()
+        : ''
+
+    const password =
+      typeof req.body?.password === 'string'
+        ? req.body.password
+        : ''
+
+    // Validate full name
+    if (
+      fullName.length < 2 ||
+      fullName.length > 150
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Amazina agomba kuba hagati y’inyuguti 2 na 150.',
+      })
+    }
+
+    // Validate phone
+    if (
+      !phone ||
+      phone.length > 25 ||
+      !/^[+0-9][0-9\s()+-]{6,24}$/.test(phone)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Shyiramo numero ya telefone yemewe.',
+      })
+    }
+
+    // Validate password
+    if (
+      password.length < 8 ||
+      password.length > 128
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password igomba kuba hagati y’inyuguti 8 na 128.',
+      })
+    }
+
+    // Hash password before opening the transaction.
+    const passwordHash = await hashPassword(password)
+
+    const userId = randomUUID()
+    const sessionId = randomUUID()
+
+    const sessionToken = randomBytes(48).toString('base64url')
+    const sessionHash = hashToken(sessionToken)
+
+    connection = await pool.getConnection()
+
+    await connection.beginTransaction()
+    transactionStarted = true
+
+    // Check whether this phone already has an account.
+    const [existingUsers] = await connection.execute(
+      `SELECT id
+       FROM users
+       WHERE phone = ?
+       LIMIT 1
+       FOR UPDATE`,
+      [phone]
+    )
+
+    if (existingUsers.length > 0) {
+      await connection.rollback()
+      transactionStarted = false
+
+      return res.status(409).json({
+        success: false,
+        message: 'Iyi numero isanzwe ifite konti muri GendaCom.',
+        code: 'PHONE_ALREADY_REGISTERED',
+      })
+    }
+
+    // Find the passenger role.
+    const [roleRows] = await connection.execute(
+      `SELECT id
+       FROM roles
+       WHERE name = 'passenger'
+       LIMIT 1`
+    )
+
+    if (roleRows.length === 0) {
+      throw new Error('Passenger role not found in roles table.')
+    }
+
+    const passengerRoleId = roleRows[0].id
+
+    // Create passenger account.
+    await connection.execute(
+      `INSERT INTO users (
+        id,
+        full_name,
+        phone,
+        password_hash,
+        status
+      ) VALUES (?, ?, ?, ?, 'active')`,
+      [
+        userId,
+        fullName,
+        phone,
+        passwordHash,
+      ]
+    )
+
+    // Assign passenger role.
+    await connection.execute(
+      `INSERT INTO user_roles (
+        user_id,
+        role_id,
+        assigned_by
+      ) VALUES (?, ?, NULL)`,
+      [
+        userId,
+        passengerRoleId,
+      ]
+    )
+
+    // Create authenticated session.
+    await connection.execute(
+      `INSERT INTO user_sessions (
+        id,
+        user_id,
+        refresh_token_hash,
+        ip_address,
+        user_agent,
+        expires_at
+      ) VALUES (
+        ?, ?, ?, ?, ?,
+        DATE_ADD(NOW(), INTERVAL 7 DAY)
+      )`,
+      [
+        sessionId,
+        userId,
+        sessionHash,
+        req.ip || null,
+        req.get('user-agent') || null,
+      ]
+    )
+
+    await connection.commit()
+    transactionStarted = false
+
+    // Automatically log in the new passenger.
+    res.cookie(
+      COOKIE_NAME,
+      sessionToken,
+      cookieOptions
+    )
+
+    return res.status(201).json({
+      success: true,
+      message: 'Konti yawe ya GendaCom yakozwe neza.',
+      user: {
+        id: userId,
+        full_name: fullName,
+        phone,
+        role: 'passenger',
+        roles: ['passenger'],
+        agency_id: null,
+      },
+      redirectTo: '/',
+    })
+
+  } catch (error) {
+    if (connection && transactionStarted) {
+      await connection.rollback()
+      transactionStarted = false
+    }
+
+    if (error.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({
+        success: false,
+        message: 'Iyi numero isanzwe ifite konti muri GendaCom.',
+        code: 'PHONE_ALREADY_REGISTERED',
+      })
+    }
+
+    next(error)
+
+  } finally {
+    if (connection) {
+      connection.release()
+    }
+  }
+})
+
+// ==========================================
 // POST /api/auth/login
 // ==========================================
 
