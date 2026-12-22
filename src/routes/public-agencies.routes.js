@@ -1,8 +1,169 @@
 
 import { Router } from 'express'
+import { randomUUID } from 'node:crypto'
 import pool from '../config/database.js'
+import { requireTrustedOrigin } from '../middleware/auth.middleware.js'
 
 const router = Router()
+
+// ========================================
+// REGISTER A NEW AGENCY
+// POST /api/public/agencies/register
+// Public application; approval is required before the agency can operate.
+// ========================================
+
+router.post('/register', requireTrustedOrigin, async (req, res, next) => {
+  try {
+    const name = typeof req.body?.name === 'string'
+      ? req.body.name.trim().replace(/\s+/g, ' ')
+      : ''
+
+    const registrationNumber = typeof req.body?.registrationNumber === 'string'
+      ? req.body.registrationNumber.trim()
+      : ''
+
+    const phone = typeof req.body?.phone === 'string'
+      ? req.body.phone.trim()
+      : ''
+
+    const email = typeof req.body?.email === 'string'
+      ? req.body.email.trim().toLowerCase()
+      : ''
+
+    const address = typeof req.body?.address === 'string'
+      ? req.body.address.trim()
+      : ''
+
+    const authorized = req.body?.authorized === true
+
+    if (name.length < 2 || name.length > 180) {
+      return res.status(400).json({
+        success: false,
+        message: 'Izina ry’ikigo rigomba kuba hagati y’inyuguti 2 na 180.',
+      })
+    }
+
+    if (!/^[+0-9][0-9\s()+.-]{6,24}$/.test(phone)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Nimero ya telefone y’ikigo ntabwo yemewe.',
+      })
+    }
+
+    if (registrationNumber.length > 100) {
+      return res.status(400).json({
+        success: false,
+        message: 'Registration number ntigomba kurenza inyuguti 100.',
+      })
+    }
+
+    if (email && (
+      email.length > 190 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    )) {
+      return res.status(400).json({
+        success: false,
+        message: 'Imeyili ntabwo yemewe.',
+      })
+    }
+
+    if (address.length > 255) {
+      return res.status(400).json({
+        success: false,
+        message: 'Aderesi ntigomba kurenza inyuguti 255.',
+      })
+    }
+
+    if (!authorized) {
+      return res.status(400).json({
+        success: false,
+        message: 'Emeza ko wemerewe gutanga amakuru y’iki kigo.',
+      })
+    }
+
+    // A registration number is unique when supplied.
+    if (registrationNumber) {
+      const [existingByRegistration] = await pool.execute(
+        `SELECT id, status
+         FROM agencies
+         WHERE registration_number = ?
+         LIMIT 1`,
+        [registrationNumber]
+      )
+
+      if (existingByRegistration.length > 0) {
+        return res.status(409).json({
+          success: false,
+          message: 'Iki kigo gifite iyo registration number gisanzwe muri GendaCom.',
+        })
+      }
+    }
+
+    // Avoid accidental repeated pending applications from the same contact.
+    const [existingPending] = await pool.execute(
+      `SELECT id
+       FROM agencies
+       WHERE name = ?
+         AND phone = ?
+         AND status = 'pending'
+       LIMIT 1`,
+      [name, phone]
+    )
+
+    if (existingPending.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: 'Application y’iki kigo iracyategereje gusuzumwa.',
+      })
+    }
+
+    const agencyId = randomUUID()
+
+    await pool.execute(
+      `INSERT INTO agencies (
+        id,
+        name,
+        registration_number,
+        phone,
+        email,
+        address,
+        status,
+        created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL)`,
+      [
+        agencyId,
+        name,
+        registrationNumber || null,
+        phone,
+        email || null,
+        address || null,
+      ]
+    )
+
+    return res.status(201).json({
+      success: true,
+      message: 'Application y’ikigo yakiriwe. Super Admin azayisuzuma mbere yo kucyemerera gukoresha GendaCom.',
+      data: {
+        id: agencyId,
+        name,
+        registration_number: registrationNumber || null,
+        phone,
+        email: email || null,
+        address: address || null,
+        status: 'pending',
+      },
+    })
+  } catch (error) {
+    if (error?.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({
+        success: false,
+        message: 'Registration number isanzwe ikoreshwa n’ikindi kigo.',
+      })
+    }
+
+    next(error)
+  }
+})
 
 // ========================================
 // GET ALL APPROVED AGENCIES

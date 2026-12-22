@@ -1,0 +1,27 @@
+Backend change for Agency Registration
+
+Changed:
+- src/routes/public-agencies.routes.js
+
+Added endpoint:
+- POST /api/public/agencies/register
+
+Request JSON:
+{
+  "name": "RITCO Ltd",
+  "registrationNumber": "optional business registration number",
+  "phone": "+250...",
+  "email": "optional contact email",
+  "address": "optional business address",
+  "authorized": true
+}
+
+Behavior:
+- Validates the submitted agency details.
+- Rejects a registration number already used by another agency.
+- Prevents an identical pending submission for the same agency name and phone.
+- Inserts the application into the existing `agencies` table with status `pending` and created_by NULL.
+- Does not create a user or assign an Agency Admin role.
+- Existing Super Admin GET / PATCH approval endpoints remain unchanged.
+
+No database migration is required for the provided `agencies` schema.
